@@ -122,7 +122,8 @@
         <!-- ========== 列表视图 ========== -->
         <div id="listView">
             <div class="toolbar">
-                <input type="text" id="searchInput" placeholder="🔍 搜索客户/单号..." oninput="renderList()">
+                <input type="text" id="searchInput" placeholder="🔍 搜索关键词，或直接说人话再点 AI搜索（如：去年迪拜客户的铣刀）" oninput="onSearchInput()" onkeydown="if(event.key==='Enter'){runAiSearch();}" style="min-width:300px;">
+                <button class="btn btn-primary btn-sm" id="aiSearchBtn" onclick="runAiSearch()" title="用一句话描述要找的内容，AI会帮你拆成筛选条件">🤖 AI搜索</button>
                 <select id="filterCountry" onchange="renderList()"><option value="">全部国家</option></select>
                 <select id="filterYear" onchange="renderList()"><option value="">全部年份</option></select>
                 <label class="checkbox-row" style="margin-left:4px;"><input type="checkbox" id="showDeletedCheckbox" onchange="renderList()"> 显示已删除订单</label>
@@ -131,6 +132,7 @@
                 <button class="btn btn-outline" onclick="openAiImportModal()">🤖 AI导入订单</button>
                 <button class="btn btn-primary" onclick="openOrderDetail(null)">➕ 新建订单</button>
             </div>
+            <div id="aiFilterBar" style="background:#eef6ff;border:1px solid #bfdbfe;border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:#1e3a8a;display:none;align-items:center;gap:10px;flex-wrap:wrap;"></div>
             <div class="table-wrapper">
                 <table class="list-table">
                     <thead>
@@ -1053,7 +1055,10 @@
             let kw = (document.getElementById('importSearchInput')?.value || '').trim().toLowerCase();
             let list = (importQuoteCache || []).filter(q => {
                 if (!kw) return true;
-                let itemsHay = getQuoteImportEntries(q).map(e => `${e.mapped.name} ${e.mapped.size}`).join(' ');
+                let itemsHay = (q.items || []).map(it => {
+                    let m = mapQuoteItemToOrderItem(it);
+                    return `${m.name} ${m.size}`;
+                }).join(' ');
                 let hay = `${q.quoteNo} ${q.customerCompany || ''} ${itemsHay}`.toLowerCase();
                 return hay.includes(kw);
             });
@@ -1065,15 +1070,14 @@
             }
 
             listEl.innerHTML = list.map(q => {
-                let entries = getQuoteImportEntries(q);
-                let itemCount = entries.length;
+                let items = q.items || [];
+                let itemCount = items.length;
                 // 用跟真正导入时一样的映射规则生成预览，保证预览里看到的品名/尺寸跟点进去之后是同一套，不会对不上
-                let preview = entries
-                    .map(e => e.mapped)
+                let preview = items
+                    .map(it => mapQuoteItemToOrderItem(it))
                     .filter(m => m.name || m.size)
                     .map(m => {
                         let sizeText = (m.size || '').replace(/\n/g, ' / ');
-                        if (sizeText.length > 60) sizeText = sizeText.slice(0, 60) + '…';
                         let qtyText = m.qty ? `×${escapeHtml(String(m.qty))}` : '';
                         return `${escapeHtml(m.name)}${sizeText ? ' ' + escapeHtml(sizeText) : ''}${qtyText}`;
                     });
@@ -1089,44 +1093,6 @@
 
         // 不同产品系列的报价单字段结构不一样，统一映射成客户下单系统的 品名/尺寸/单位/数量/单价 结构；
         // 报价单的成本价(内部字段)也一并带过来，作为客户下单系统这边的"采购成本"初始值，方便后续采购环节直接用
-        // ====== 微型磁力泵新结构（工况→方案→报价明细）：拍扁成"可导入条目"列表 ======
-        // 每个方案下的每条报价明细 = 一个可导入的货品；工况/方案的配置会拼成一小段摘要放进"尺寸/规格"里，
-        // 方便采购、生产、出货知道这台泵到底要做成什么配置。工况只带关键几项，不照搬整张表。
-        function pumpSummaryText(oc, cfg) {
-            oc = oc || {}; cfg = cfg || {};
-            let cfgPairs = [['Pump head', cfg.pumpHeadModel], ['Body', cfg.pumpBodyMaterial], ['Gear', cfg.gearMaterial],
-                ['Shaft', cfg.shaftMaterial], ['Port', cfg.portConnection], ['Accessories', cfg.accessories]];
-            let ocPairs = [['Medium', oc.medium], ['Flow', oc.flow], ['Pressure', oc.systemPressure],
-                ['Temp', oc.temperature], ['Viscosity', oc.viscosity]];
-            let line1 = cfgPairs.filter(x => x[1]).map(x => `${x[0]}: ${x[1]}`).join('; ');
-            let line2 = ocPairs.filter(x => x[1]).map(x => `${x[0]}: ${x[1]}`).join('; ');
-            return [line1 && `Config - ${line1}`, line2 && `Conditions - ${line2}`].filter(Boolean).join('\n');
-        }
-
-        function getQuoteImportEntries(q) {
-            if (q.series === '微型磁力泵' && Array.isArray(q.conditions) && q.conditions.length > 0) {
-                let entries = [];
-                let totalGroups = q.conditions.reduce((n, c) => n + ((Array.isArray(c.solutions) && c.solutions.length) ? c.solutions.length : 1), 0);
-                q.conditions.forEach((c, ci) => {
-                    let sols = (Array.isArray(c.solutions) && c.solutions.length) ? c.solutions
-                        : [{ proposedConfig: c.proposedConfig, offerItems: c.offerItems }]; // 兼容上一版"一个工况一个方案"
-                    sols.forEach((sol, si) => {
-                        let group = totalGroups > 1 ? `工况${ci + 1}${sols.length > 1 ? ` · 方案${si + 1}` : ''}` : '';
-                        let summary = pumpSummaryText(c.operatingConditions, sol.proposedConfig);
-                        (sol.offerItems || []).forEach(it => {
-                            if (!it.description && !it.price && !it.qty) return;
-                            entries.push({ group, mapped: {
-                                name: it.description || '', size: summary, unit: '',
-                                qty: it.qty || '', price: it.price || '', cost: it.cost || ''
-                            }});
-                        });
-                    });
-                });
-                return entries;
-            }
-            return (q.items || []).map(it => ({ group: '', mapped: mapQuoteItemToOrderItem(it) }));
-        }
-
         function mapQuoteItemToOrderItem(it) {
             let sizeParts = [it.spec, it.keySpec].filter(Boolean);
             return {
@@ -1147,19 +1113,12 @@
             document.getElementById('importOrderListView').classList.add('hidden');
             document.getElementById('importItemsView').classList.remove('hidden');
 
-            let entries = getQuoteImportEntries(quote);
-            let lastGroup = null;
-            let hasGroups = entries.some(e => e.group);
-            let html = entries.map((e, i) => {
-                let mapped = e.mapped;
+            let items = quote.items || [];
+            let html = items.map((it, i) => {
+                let mapped = mapQuoteItemToOrderItem(it);
                 let qtyNote = mapped.qty ? `数量:${escapeHtml(mapped.qty)}` : '（报价单未填数量，导入后请手动填写）';
-                let groupHead = '';
-                if (e.group !== lastGroup) {
-                    lastGroup = e.group;
-                    groupHead = e.group ? `<div style="font-size:12px;font-weight:700;color:#c2570c;margin:10px 0 4px;">💡 ${escapeHtml(e.group)}（客户确认哪个方案，就只勾选哪个方案的货品）</div>` : '';
-                }
-                return `${groupHead}<div class="import-item-row">
-                    <input type="checkbox" class="import-check" data-idx="${i}" ${hasGroups ? '' : 'checked'}>
+                return `<div class="import-item-row">
+                    <input type="checkbox" class="import-check" data-idx="${i}" checked>
                     <span>${escapeHtml(mapped.name)}　${escapeHtml((mapped.size||'').replace(/\n/g,' / '))}　${qtyNote}</span>
                 </div>`;
             }).join('');
@@ -1174,12 +1133,12 @@
         function confirmImportItems() {
             if (!importSelectedQuote) return;
             let checks = document.querySelectorAll('.import-check:checked');
-            let entries = getQuoteImportEntries(importSelectedQuote);
+            let items = importSelectedQuote.items || [];
             let toImport = [];
             checks.forEach(c => {
                 let idx = parseInt(c.dataset.idx);
-                let e = entries[idx];
-                if (e) toImport.push(e.mapped);
+                let it = items[idx];
+                if (it) toImport.push(mapQuoteItemToOrderItem(it));
             });
             if (toImport.length === 0) { showToast('请至少选择一条货品', 'error'); return; }
 
@@ -1380,6 +1339,140 @@
             yearSel.value = curYear;
         }
 
+        // ====== AI搜索：AI只把一句话拆成筛选条件，真正的筛选在本地用你自己的数据完成（订单数据不会发给AI）======
+        let aiFilter = null;
+        const AI_CFG = {
+            name: '客户下单系统', noun: '客户订单',
+            customerHint: '客户名称、简称、联系人、国家或城市；',
+            keywordHint: '品名、尺寸、备注等内容关键词。',
+            hay: o => `${o.orderNo || ''} ${o.customerCompany || ''} ${o.customerShort || ''} ${o.customerContact || ''} ${o.customerCountry || ''} ${o.customerAddress || ''} ${(o.items || []).map(i => (i.name || '') + ' ' + (i.size || '')).join(' ')} ${o.remark || ''}`,
+            custHay: o => `${o.customerCompany || ''} ${o.customerShort || ''} ${o.customerContact || ''} ${o.customerCountry || ''} ${o.customerAddress || ''}`,
+            dates: [{ key: 'order', label: '下单日期', get: o => o.orderDate }, { key: 'delivery', label: '交期', get: o => o.deliveryDate }],
+            flags: [
+                { key: 'completed', label: '已完成', desc: '说"已完成/已结束"为true，"未完成/还没做完"为false', test: o => !!o.completed },
+                { key: 'paid', label: '已完款', desc: '说"已完款/已收款"为true，"未完款/没收齐/欠款"为false', test: o => !!o.paid },
+                { key: 'overdue', label: '已逾期', desc: '说"逾期/超期/延误"为true', test: (o, c) => !!(o.deliveryDate && o.deliveryDate < c.today && !o.completed) }
+            ],
+            items: o => o.items,
+            ctx: () => ({ today: getToday() })
+        };
+
+        function aiMatch(o, f, ctx) {
+            let hay = AI_CFG.hay(o).toLowerCase();
+            if (f.customers.length) {
+                let ch = AI_CFG.custHay(o).toLowerCase();
+                if (!f.customers.some(c => ch.includes(c.toLowerCase()))) return false;
+            }
+            for (let group of f.keywords) {
+                if (!group.some(w => hay.includes(String(w).toLowerCase()))) return false;
+            }
+            for (let d of AI_CFG.dates) {
+                let r = f.dates[d.key] || {};
+                let v = d.get(o) || '';
+                if (r.from && v < r.from) return false;
+                if (r.to && v > r.to) return false;
+            }
+            for (let fl of AI_CFG.flags) {
+                let want = f.flags[fl.key];
+                if (want === true && !fl.test(o, ctx)) return false;
+                if (want === false && fl.test(o, ctx)) return false;
+            }
+            return true;
+        }
+
+        function aiPreviewHtml(o, words) {
+            if (!AI_CFG.items || !words || !words.length) return '';
+            let items = AI_CFG.items(o) || [];
+            let ws = words.map(w => String(w).toLowerCase());
+            let text = it => `${it.name || ''} ${it.size || ''}`.toLowerCase();
+            let hit = items.filter(it => ws.some(w => text(it).includes(w)));
+            let show = (hit.length ? hit : items).slice(0, 3);
+            if (!show.length) return '';
+            let rows = show.map(it => `<div>${escapeHtml([it.name, it.size].filter(Boolean).join(' · '))}${it.qty ? ' ×' + escapeHtml(it.qty) : ''}</div>`).join('');
+            let total = hit.length ? hit.length : items.length;
+            let more = total > show.length ? `<div>…等${total}条</div>` : '';
+            return `<div style="font-size:0.75rem;color:#64748b;margin-top:4px;line-height:1.5;">${rows}${more}</div>`;
+        }
+
+        function aiDescribe(f) {
+            let parts = [];
+            if (f.customers.length) parts.push('客户/地区：' + f.customers.join(' 或 '));
+            f.keywords.forEach(g => parts.push('内容：' + g.join(' / ')));
+            AI_CFG.dates.forEach(d => { let r = f.dates[d.key] || {}; if (r.from || r.to) parts.push(`${d.label}：${r.from || '不限'} ~ ${r.to || '不限'}`); });
+            AI_CFG.flags.forEach(fl => { let v = f.flags[fl.key]; if (v === true) parts.push(fl.label); else if (v === false) parts.push('非' + fl.label); });
+            return parts.join('　｜　') || '没有识别出具体条件';
+        }
+
+        function aiShowBar(f) {
+            let bar = document.getElementById('aiFilterBar');
+            if (!bar) return;
+            if (!f) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+            bar.style.display = 'flex';
+            bar.innerHTML = `<span>🤖 AI理解为：<b>${escapeHtml(aiDescribe(f))}</b></span><span style="color:#64748b;">理解不对？改一改描述再搜一次</span><button class="btn btn-outline btn-sm" onclick="aiClear()">✕ 清除</button>`;
+        }
+
+        function aiClear() { aiFilter = null; aiShowBar(null); renderList(); }
+
+        function onSearchInput() {
+            // 继续打字就回到普通关键词搜索
+            if (aiFilter) { aiFilter = null; aiShowBar(null); }
+            renderList();
+        }
+
+        async function runAiSearch() {
+            let q = (document.getElementById('searchInput').value || '').trim();
+            if (!q) { showToast('先在搜索框里写一句话描述要找的内容', 'error'); return; }
+            let btn = document.getElementById('aiSearchBtn');
+            btn.disabled = true; btn.innerText = '🤖 搜索中...';
+            try {
+                let dateRules = AI_CFG.dates.map(d => `${d.key}From/${d.key}To：${d.label}范围，格式YYYY-MM-DD`).join('；');
+                let flagRules = AI_CFG.flags.map(fl => `${fl.key}：${fl.desc}`).join('\n  ');
+                let jsonShape = `{"customers":[],"keywords":[[]],${AI_CFG.dates.map(d => `"${d.key}From":"","${d.key}To":""`).join(',')}${AI_CFG.dates.length ? ',' : ''}"flags":{${AI_CFG.flags.map(fl => `"${fl.key}":null`).join(',')}}}`;
+                let systemPrompt = `你是外贸公司「${AI_CFG.name}」的搜索助手。今天是 ${getToday()}。
+用户会用一句话描述想找的${AI_CFG.noun}。请把它拆成筛选条件，只返回JSON，不要任何多余文字或markdown：
+${jsonShape}
+规则：
+- customers：${AI_CFG.customerHint}可中英文都写，如["迪拜","Dubai","UAE"]；没提就留空数组。
+- keywords：${AI_CFG.keywordHint}外层数组每一项是一个必须同时满足的条件，内层数组是这个条件的同义词/中英文写法（命中任意一个即可）。例如"3mm铣刀"→[["铣刀","end mill","milling"],["3mm","D3","3.0"]]。没有就留空数组。
+- 日期：${dateRules}。按今天推算（"去年"=上一个自然年，"上个月"=上一个自然月，"最近三个月"等）；没提就留空字符串。
+- flags：只有用户明确提到才填true/false，没提一律null。
+  ${flagRules}
+- 不要编造用户没说的条件。`;
+                let res = await fetch(`${WORKER_URL}/ai/parse-rfq`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Access-Token': ACCESS_TOKEN },
+                    body: JSON.stringify({ systemPrompt, userMessage: q })
+                });
+                let data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'AI服务出错');
+                let raw = String(data.text || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+                let parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+                let strs = a => (Array.isArray(a) ? a : []).map(x => String(x).trim()).filter(Boolean);
+                let isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+                let f = {
+                    customers: strs(parsed.customers),
+                    keywords: (Array.isArray(parsed.keywords) ? parsed.keywords : []).map(g => strs(Array.isArray(g) ? g : [g])).filter(g => g.length),
+                    dates: {}, flags: {}
+                };
+                AI_CFG.dates.forEach(d => { f.dates[d.key] = { from: isDate(parsed[d.key + 'From']) ? parsed[d.key + 'From'] : '', to: isDate(parsed[d.key + 'To']) ? parsed[d.key + 'To'] : '' }; });
+                let pf = parsed.flags || {};
+                AI_CFG.flags.forEach(fl => { f.flags[fl.key] = pf[fl.key] === true ? true : (pf[fl.key] === false ? false : null); });
+                let empty = !f.customers.length && !f.keywords.length
+                    && AI_CFG.dates.every(d => !f.dates[d.key].from && !f.dates[d.key].to)
+                    && AI_CFG.flags.every(fl => f.flags[fl.key] === null);
+                if (empty) throw new Error('没有从这句话里识别出筛选条件');
+                aiFilter = f;
+                aiShowBar(f);
+                renderList();
+            } catch (e) {
+                // AI不可用时退回普通关键词搜索，不会搜不出东西
+                aiFilter = null; aiShowBar(null); renderList();
+                showToast('AI搜索没成功（' + e.message + '），已改用普通关键词搜索', 'error');
+            } finally {
+                btn.disabled = false; btn.innerText = '🤖 AI搜索';
+            }
+        }
+
         function renderList() {
             populateListFilters();
             let kw = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
@@ -1387,11 +1480,16 @@
             let yearFilter = document.getElementById('filterYear').value;
             let showDeleted = document.getElementById('showDeletedCheckbox').checked;
             let today = getToday();
+            let aiCtx = AI_CFG.ctx();
+            let previewWords = aiFilter ? aiFilter.keywords.flat() : (kw ? kw.split(/\s+/).filter(Boolean) : []);
             let filtered = orders.filter(o => {
                 if (o.deleted && !showDeleted) return false;
-                if (kw) {
-                    let hay = `${o.orderNo} ${o.customerCompany} ${o.customerShort}`.toLowerCase();
-                    if (!hay.includes(kw)) return false;
+                if (aiFilter) {
+                    if (!aiMatch(o, aiFilter, aiCtx)) return false;
+                } else if (kw) {
+                    // 多个关键词用空格分开，需全部命中；范围含客户、单号、品名、尺寸、备注等
+                    let hay = AI_CFG.hay(o).toLowerCase();
+                    if (!kw.split(/\s+/).filter(Boolean).every(w => hay.includes(w))) return false;
                 }
                 if (countryFilter && o.customerCountry !== countryFilter) return false;
                 if (yearFilter && (o.orderDate || '').slice(0, 4) !== yearFilter) return false;
@@ -1416,7 +1514,7 @@
                 return `<tr class="${isOverdue ? 'overdue-row' : ''}">
                     <td><span class="order-link" onclick="openOrderDetail('${o.orderNo}')">${o.orderNo}</span></td>
                     <td>${escapeHtml(o.customerShort) || '—'}</td>
-                    <td>${escapeHtml(o.customerCompany)}</td>
+                    <td>${escapeHtml(o.customerCompany)}${aiPreviewHtml(o, previewWords)}</td>
                     <td>${totalQty}</td>
                     <td>${totalAmount.toFixed(2)} ${escapeHtml(o.currency || 'USD')}</td>
                     <td>${totalCost ? totalCost.toFixed(2) : '—'}</td>
