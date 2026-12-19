@@ -1473,7 +1473,7 @@ ${jsonShape}
                 return true;
             });
             const info=new Map(filtered.map(o=>[o,state5(o)]));
-            let ops={'全部':a=>true,'待确认':a=>a.status==='待确认','待采购':a=>['待采购','部分采购'].includes(a.status),'已采购':a=>a.status==='已采购','出货待核':a=>['核对关联','待核发货'].includes(a.status),'部分出货':a=>a.status==='部分出货','已出货':a=>a.status==='已出货','逾期':a=>a.late,'已完成':a=>a.status==='已完成'};
+            let ops={'全部':a=>true,'待确认':a=>a.status==='待确认','历史待核':a=>a.status==='历史待核','进度未知':a=>a.status==='进度未知','待采购':a=>['待采购','部分采购'].includes(a.status),'已采购':a=>a.status==='已采购','出货待核':a=>['核对关联','待核发货'].includes(a.status),'部分出货':a=>a.status==='部分出货','已出货':a=>a.status==='已出货','逾期':a=>a.late,'已完成':a=>a.status==='已完成'};
             el('cards5').innerHTML=Object.entries(ops).map(([k,fn])=>`<button class="${(filter5||'全部')===k?'on5':''}" onclick="filter5='${k}';renderList()">${k}<b>${filtered.filter(o=>!o.deleted&&fn(info.get(o))).length}</b></button>`).join('');
             let totals={};let mon=getToday().slice(0,7);for(let o of filtered)if(!o.deleted&&o.orderDate?.startsWith(mon)){let c=o.currency||'USD';totals[c]=(totals[c]||0)+(o.items||[]).reduce((a,i)=>a+(+i.amount||0),0)}
  el('size5').textContent='本月订单 '+(Object.entries(totals).map(([k,v])=>k+' '+v.toFixed(2)).join(' / ')||'—');
@@ -1763,12 +1763,30 @@ function calc5(o){
  let m=(net-cost)/net;
  return {low:m<.1-1e-10,text:'¥'+(net-cost).toFixed(2)+' · '+(m*100).toFixed(2)+'%　运费差 ¥'+fr.toFixed(2)}
 }
+/* SUNLIT_TESTABLE_START */
+function sunlitOrderStatus(o,x){
+ if(!Array.isArray(x.p)||!Array.isArray(x.s))return '进度未知';
+ if(x.warn)return '核对关联';
+ if(!x.lines.length)return '无产品';
+ if(x.full('d'))return x.paid?'已完成':'已出货';
+ if(o.completed===true)return '历史待核';
+ if(x.lines.some(l=>l.d))return '部分出货';
+ if(x.lines.some(l=>l.t))return '待核发货';
+ if(x.full('b'))return '已采购';
+ if(x.lines.some(l=>l.b))return '部分采购';
+ if(o.phase5==='已确认')return '待采购';
+ return o.phase5||'历史待核';
+}
+/* SUNLIT_TESTABLE_END */
 function state5(o){
  let {p,s,f}=progress5,lines=(o.items||[]).filter(i=>kind5(i)==='货品').map(i=>({i,b:0,d:0,t:0,billed:0})),warn=false,linked=false;
  let refs=new Map;
+ const duplicatePI=orders.filter(t=>!t.deleted&&!t.cancelled&&!t.canceled&&t.orderNo===o.orderNo).length>1;
+ if(duplicatePI)warn=true;
  for(let x of p||[]){
  let key=JSON.stringify([x.doc,x.name,x.size]);refs.set(key,[...(refs.get(key)||[]),x]);
  if(x.no!==o.orderNo)continue;delete x._line;linked=true;
+ if(duplicatePI&&!x.id){warn=true;continue}
  let hits=lines.filter(({i})=>x.id?x.id===i.piLineId:x.ref?i.quoteRef?.lineId===x.ref&&i.quoteRef.quoteNo===x.q:i.name===x.name&&i.size===x.size);
  if(hits.length!==1||!(x.qty>0)){warn=true;continue}
  hits[0].b+=+x.qty;x._line=hits[0]
@@ -1777,6 +1795,7 @@ function state5(o){
  let src=String(x.source||'').replace(/^采购单/,'');let a=refs.get(JSON.stringify([src,x.name,x.size]))||[];
  if(!x.id&&!a.length&&src&&p?.some(k=>k.no===o.orderNo&&k.doc===src)){warn=true;continue}
  let direct=x.no&&x.id;
+ if(duplicatePI&&!direct)continue;
  if(direct?x.no!==o.orderNo:!a.some(t=>t.no===o.orderNo))continue;
  linked=true;
  let hit=direct?lines.find(l=>l.i.piLineId===x.id):a.length===1?a[0]._line:null;
@@ -1784,7 +1803,7 @@ function state5(o){
  hit[x.posted?'d':'t']+=+x.qty;if(x.posted)hit.billed+=Number(x.bill==null||x.bill===''?x.qty:x.bill)
  }
  if(lines.some(l=>l.b>+l.i.qty||l.d+l.t>+l.i.qty||l.d>l.b))warn=true;
- let finance=f?.filter(x=>x.no===o.orderNo)||[],got=0,credit=0,seen=false,bad=false;
+ let finance=duplicatePI?[]:f?.filter(x=>x.no===o.orderNo)||[],got=0,credit=0,seen=false,bad=duplicatePI;
  for(let x of finance){linked=true;if(!Array.isArray(x.receipts)){bad=true;continue}
  for(let r of x.receipts){
  if((r.currency||x.currency)!==o.currency||!String(r.net??'').trim()||!isFinite(+r.net)||!isFinite(+(r.credit??r.net))){bad=true;continue}
@@ -1794,7 +1813,7 @@ function state5(o){
  let paid=seen&&!bad&&due<=.00001;
  let pay=!f?'财务未解锁 / 未读取':bad?'旧收款或币种待核':seen?'实收 '+got.toFixed(2)+' · '+(paid?'结清':'余 '+due.toFixed(2)):'无关联流水';
  let full=key=>lines.length&&lines.every(l=>l[key]>=+l.i.qty&&l.i.qty>0);
- let status=warn?'核对关联':!p||!s?'进度未知':!lines.length?'无产品':full('d')?paid?'已完成':'已出货':lines.some(l=>l.d)?'部分出货':lines.some(l=>l.t)?'待核发货':full('b')?'已采购':lines.some(l=>l.b)?'部分采购':o.phase5==='已确认'?'待采购':o.phase5||'未核对';
+ let status=sunlitOrderStatus(o,{warn,p,s,lines,full,paid});
  return {lines,linked,pay,status,paid,late:o.deliveryDate&&o.deliveryDate<getToday()&&!full('d')&&!o.completed}
 }
 function report5(o){
@@ -1807,7 +1826,7 @@ async function refresh5(ask=false){
  let n=++ticket5;el('sync5').textContent='正在核对…';
  try{let r=await fetch(WORKER_URL+'/progress5',{headers:{...auth(),'X-Finance-Password':encodeURIComponent(pass5)},signal:AbortSignal.timeout(15000)});
  if(!r.ok)throw Error();let v=await r.json();if(n!==ticket5)return;
- progress5=v;el('sync5').textContent=[v.p?'采购 ✓':'采购未知',v.s?'出货 ✓':'出货未知',v.f?'财务 ✓':'财务未解锁或不可用',new Date().toLocaleTimeString()].join('　')
+ progress5=Object.fromEntries(['p','s','f'].map(k=>[k,Array.isArray(v?.[k])?v[k]:null]));el('sync5').textContent=[progress5.p?'采购 ✓':'采购未知',progress5.s?'出货 ✓':'出货未知',progress5.f?'财务 ✓':'财务未解锁或不可用',new Date().toLocaleTimeString()].join('　')
  }catch{if(n!==ticket5)return;progress5={};el('sync5').textContent='关联读取失败 · 进度未知'}
  renderList();report5(old5())
 }
