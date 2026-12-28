@@ -102,7 +102,7 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
 .fields5 input,.fields5 select,.fields5 textarea,.kind5{width:100%;padding:7px;border:1px solid #bbd2d2;border-radius:6px;background:white}
 #cards5 button{background:white;color:#105a59;border:1px solid #c4ddda;padding:10px;border-radius:9px;cursor:pointer}
 #cards5 button.on5{background:#106861;color:white}#cards5 b{display:block;font-size:21px}
-.hide5 :is(.private5,#itemsTable :is(th,td):nth-child(7),#itemsTable :is(th,td):nth-child(8),.list-table :is(th,td):nth-child(6)){display:none!important}
+.hide5 :is(.private5,#itemsTable :is(th,td):nth-child(7),#itemsTable :is(th,td):nth-child(8),.list-table:not(#priceHistoryTable) :is(th,td):nth-child(6)){display:none!important}
 #report5{overflow:auto}#report5 td,#report5 th{padding:6px 13px;text-align:left}
 #dialog5{margin:auto;padding:25px;max-width:95vw;border:none;border-radius:15px}#dialog5 pre{white-space:pre-wrap;line-height:1.65}
 </style></head>
@@ -281,6 +281,7 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
                     </table>
                     <button class="btn btn-outline btn-sm" onclick="addItemRow()">➕ 添加一行</button>
                     <button class="btn btn-outline btn-sm" onclick="openImportModal()">📥 从报价单导入货品</button>
+                    <button class="btn btn-outline btn-sm" onclick="openPriceHistoryFromDetail()">📊 历史价格查询</button>
                     <div class="items-total" id="itemsTotalDisplay">合计数量：0　｜　合计金额：0.00</div>
                 </div>
 
@@ -358,32 +359,32 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
 
     <!-- ========== 历史价格查询弹窗 ========== -->
     <div class="modal-overlay" id="priceHistoryModal">
-        <div class="modal" style="max-width:800px;">
+        <div class="modal" style="max-width:1100px;">
             <h2>📊 历史价格查询</h2>
             <div class="form-group">
-                <label>客户</label>
+                <label>客户（可主动选择全部客户）</label>
                 <select id="phCustomerSelect"><option value="">-- 请选择客户 --</option></select>
             </div>
             <div class="form-row">
                 <div class="form-group">
-                    <label>品名关键词（留空则不限品名）</label>
-                    <input type="text" id="phProductKeyword" placeholder="如：端铣刀">
+                    <label>品名关键词（留空不限品名）</label>
+                    <input type="text" id="phProductKeyword" placeholder="如：Carbide 2F End Mills" onkeydown="if(event.key==='Enter')runPriceHistoryQuery()">
                 </div>
                 <div class="form-group">
-                    <label>尺寸/规格关键词（留空则不限尺寸）</label>
-                    <input type="text" id="phSizeKeyword" placeholder="如：R3*12*D6*50L*2F">
+                    <label>尺寸/规格关键词（留空不限尺寸）</label>
+                    <input type="text" id="phSizeKeyword" placeholder="如：0.2×0.6×4SD×50" onkeydown="if(event.key==='Enter')runPriceHistoryQuery()">
                 </div>
             </div>
-            <div style="display:flex; gap:10px; margin-bottom:14px;">
+            <div style="display:flex; gap:10px; margin-bottom:10px;">
                 <button class="btn btn-primary" onclick="runPriceHistoryQuery()">🔍 查询</button>
                 <button class="btn btn-outline" onclick="closeModal('priceHistoryModal')">关闭</button>
             </div>
+            <p id="phSearchStatus" role="status" style="font-size:12px;color:#475569;margin:0 0 8px;"></p>
+            <small style="display:block;margin-bottom:10px;color:#64748b;">来源：已读取的客户订单（不含已删除订单、运费、折扣）。规格兼容常见乘号及空白差异。关键词结果不是型号一致的保证；内部成本仅为历史订单中保存的人民币成本，不代表实际采购单成本。缺失值不自动补齐。</small>
             <div class="table-wrapper">
-                <table class="list-table" style="min-width:600px;">
-                    <thead>
-                        <tr><th>订单日期</th><th>订单号</th><th>品名</th><th>尺寸/规格</th><th>单位</th><th>数量</th><th>单价</th></tr>
-                    </thead>
-                    <tbody id="priceHistoryBody"><tr><td colspan="7" style="padding:20px;text-align:center;">请选择客户后点查询</td></tr></tbody>
+                <table class="list-table" id="priceHistoryTable" style="min-width:920px;">
+                    <thead><tr><th>订单日期</th><th>订单号</th><th>客户</th><th>品名</th><th>尺寸/规格</th><th>单位</th><th>数量</th><th>历史订单单价</th><th class="private5">内部单位成本 (CNY)</th><th>确认状态</th></tr></thead>
+                    <tbody id="priceHistoryBody"><tr><td colspan="10" style="padding:20px;text-align:center;">请选择客户后查询</td></tr></tbody>
                 </table>
             </div>
         </div>
@@ -810,7 +811,7 @@ function openBankModal() {form13();
                 <td><input type="text" class="item-amount" value="${escapeHtml(item.amount || '')}" readonly style="background:#f8fafc;"></td>
                 <td><input type="text" class="item-cost" value="${escapeHtml(item.cost)}" oninput="updateItemsTotal()" style="background:#fff8e6;" title="内部采购成本，可以从报价单的成本价导入，也可以手动改，不影响给客户看的单价"></td>
                 <td><input type="text" class="item-costAmount" value="${escapeHtml(item.costAmount || '')}" readonly style="background:#f8fafc;" title="采购成本×数量"></td>
-                <td><button class="del-row" onclick="el('detailView').dataset.dirty='1';this.closest('tr').remove(); updateItemsTotal();">🗑️</button></td>
+                <td><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;margin-bottom:4px;" onclick="openPriceHistoryForRow(this)" title="按本行品名和规格查询历史订单，默认排除正在编辑的订单">历史价</button><button class="del-row" onclick="el('detailView').dataset.dirty='1';this.closest('tr').remove(); updateItemsTotal();">🗑️</button></td>
             `;
             tbody.appendChild(tr);
             updateItemsTotal();
@@ -1611,56 +1612,92 @@ ${jsonShape}
             document.getElementById('orderTableBody').innerHTML = html || '<tr><td colspan="12" style="padding:30px;text-align:center;">暂无订单</td></tr>';
         }
 
-        // ====== 历史价格查询 ======
-        function openPriceHistoryModal() {
-            let sel = document.getElementById('phCustomerSelect');
-            // 用订单里出现过的客户（按公司名去重），而不是客户资料库——这样即使客户资料被删了，历史订单依然能查
-            let names = [...new Set(orders.map(o => o.customerCompany).filter(Boolean))].sort();
-            sel.innerHTML = '<option value="">-- 请选择客户 --</option>' + names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
-            document.getElementById('phProductKeyword').value = '';
-            document.getElementById('phSizeKeyword').value = '';
-            document.getElementById('priceHistoryBody').innerHTML = '<tr><td colspan="7" style="padding:20px;text-align:center;">请选择客户后点查询</td></tr>';
-            document.getElementById('priceHistoryModal').classList.add('active');
+        // ====== 历史价格查询（只读） ======
+        const phAllCustomers = '@all-customers';
+        let phExcludedOrder = '';
+        function phCustomerKey(v) {
+            return String(v ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
         }
-
+        function phNameKey(v) {
+            return String(v ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+        }
+        function phSizeKey(v) {
+            return phNameKey(v).replace(/[×✕✖∙·]/g, '*').replace(/(?<=[0-9a-z)])[x](?=[0-9(])/g, '*');
+        }
+        function phCustomerOptions(source) {
+            const map = new Map();
+            for (const o of source) {
+                if (o.deleted) continue;
+                const key = phCustomerKey(o.customerCompany);
+                if (key && !map.has(key)) map.set(key, {key: 'customer:' + key, name: String(o.customerCompany).trim()});
+            }
+            return [...map.values()].sort((a,b) => a.name.localeCompare(b.name));
+        }
+        function phCollect(source, customer, name, size, excludedOrder = '') {
+            const nameKw = phNameKey(name), sizeKw = phSizeKey(size);
+            if (!customer) return [];
+            const rows = [];
+            for (const o of source) {
+                if (o.deleted || (excludedOrder && o.orderNo === excludedOrder)) continue;
+                if (customer !== phAllCustomers && 'customer:' + phCustomerKey(o.customerCompany) !== customer) continue;
+                for (const it of (Array.isArray(o.items) ? o.items : [])) {
+                    if (!it || kind5(it) !== '货品') continue;
+                    if (nameKw && !phNameKey(it.name).includes(nameKw)) continue;
+                    if (sizeKw && !phSizeKey(it.size).includes(sizeKw)) continue;
+                    rows.push({date:o.orderDate, orderNo:o.orderNo, customer:o.customerCompany, name:it.name, size:it.size, unit:it.unit, qty:it.qty, price:it.price, cost:it.cost, currency:o.currency, phase:o.phase5});
+                }
+            }
+            return rows.sort((a,b) => String(b.date ?? '').localeCompare(String(a.date ?? '')) || String(b.orderNo ?? '').localeCompare(String(a.orderNo ?? '')));
+        }
+        function phEmpty(message) {
+            document.getElementById('priceHistoryBody').innerHTML = '<tr><td colspan="10" style="padding:20px;text-align:center;">'+escapeHtml(message)+'</td></tr>';
+        }
+        function openPriceHistoryModal(options = {}) {
+            const sel = document.getElementById('phCustomerSelect');
+            const names = phCustomerOptions(orders);
+            sel.innerHTML = '<option value="">-- 请选择客户 --</option><option value="'+phAllCustomers+'">全部客户（跨客户查询）</option>' +
+                names.map(n => '<option value="'+escapeHtml(n.key)+'">'+escapeHtml(n.name)+'</option>').join('');
+            const key = 'customer:' + phCustomerKey(options.customer);
+            sel.value = names.some(n => n.key === key) ? key : '';
+            document.getElementById('phProductKeyword').value = options.name ?? '';
+            document.getElementById('phSizeKeyword').value = options.size ?? '';
+            phExcludedOrder = options.excludedOrder ?? '';
+            document.getElementById('phSearchStatus').textContent = '已读取 '+orders.filter(o=>!o.deleted).length+' 张未删除客户订单。'+(phExcludedOrder ? '本次排除当前订单 '+phExcludedOrder+'。' : '');
+            phEmpty(options.customer && !sel.value ? '当前客户未找到历史订单；请核对公司名，或主动选择全部客户。' : '请选择客户后查询');
+            document.getElementById('priceHistoryModal').classList.add('active');
+            if (options.auto && sel.value) runPriceHistoryQuery();
+        }
+        function openPriceHistoryFromDetail() {
+            openPriceHistoryModal({customer:el('fCustomerCompany').value, excludedOrder:currentOrderNo || '', auto:true});
+        }
+        function openPriceHistoryForRow(button) {
+            const row = button.closest('tr');
+            openPriceHistoryModal({customer:el('fCustomerCompany').value, name:row.querySelector('.item-name').value, size:row.querySelector('.item-size').value, excludedOrder:currentOrderNo || '', auto:true});
+        }
         function runPriceHistoryQuery() {
-            let customer = document.getElementById('phCustomerSelect').value;
-            if (!customer) { showToast('请先选择客户', 'error'); return; }
-            let nameKw = document.getElementById('phProductKeyword').value.trim().toLowerCase();
-            let sizeKw = document.getElementById('phSizeKeyword').value.trim().toLowerCase();
-
-            let rows = [];
-            orders.filter(o => o.customerCompany === customer).forEach(o => {
-                (o.items || []).forEach(it => {
-                    if (nameKw && !(it.name || '').toLowerCase().includes(nameKw)) return;
-                    if (sizeKw && !(it.size || '').toLowerCase().includes(sizeKw)) return;
-                    rows.push({
-                        date: o.orderDate,
-                        orderNo: o.orderNo,
-                        name: it.name,
-                        size: it.size,
-                        unit: it.unit,
-                        qty: it.qty,
-                        price: it.price
-                    });
-                });
-            });
-            rows.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-
-            let html = rows.map(r => `
+            const customer = document.getElementById('phCustomerSelect').value;
+            if (!customer) { phEmpty('请先选择客户或主动选择全部客户'); return; }
+            const rows = phCollect(orders, customer, el('phProductKeyword').value, el('phSizeKeyword').value, phExcludedOrder);
+            const val = x => x == null || String(x).trim() === '' ? '未记录' : escapeHtml(x);
+            document.getElementById('phSearchStatus').textContent = '匹配 '+rows.length+' 条历史订单货品。按日期由新到旧排序。'+(phExcludedOrder ? '已排除当前订单 '+phExcludedOrder+'。' : '');
+            if (!rows.length) {
+                phEmpty('未匹配历史货品。可缩短品名或规格关键词，核对客户名称，或主动选择全部客户。若只存在当前订单，则不会显示。');
+                return;
+            }
+            document.getElementById('priceHistoryBody').innerHTML = rows.map(r => `
                 <tr>
                     <td>${formatDate(r.date)}</td>
-                    <td>${escapeHtml(r.orderNo)}</td>
-                    <td>${escapeHtml(r.name)}</td>
-                    <td>${escapeHtml(r.size)}</td>
-                    <td>${escapeHtml(r.unit)}</td>
-                    <td>${escapeHtml(r.qty)}</td>
-                    <td>${escapeHtml(r.price)}</td>
-                </tr>
-            `).join('');
-            document.getElementById('priceHistoryBody').innerHTML = html || '<tr><td colspan="7" style="padding:20px;text-align:center;">没有找到匹配的历史记录</td></tr>';
+                    <td>${val(r.orderNo)}</td>
+                    <td>${val(r.customer)}</td>
+                    <td>${val(r.name)}</td>
+                    <td style="white-space:pre-line;">${val(r.size)}</td>
+                    <td>${val(r.unit)}</td>
+                    <td>${val(r.qty)}</td>
+                    <td>${val(r.price)} ${r.price == null || String(r.price).trim() === '' ? '' : (r.currency ? escapeHtml(r.currency) : '币种未记录')}</td>
+                    <td class="private5">${val(r.cost)}</td>
+                    <td>${val(r.phase || '历史待核')}</td>
+                </tr>`).join('');
         }
-
 
         // ====== 导出PI（Excel固定排版，方便另存为PDF）======
         function sameBank12(a,b){
